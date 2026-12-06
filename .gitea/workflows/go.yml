@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-amd64
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -17,7 +17,6 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: false
 
       - name: Tidy
         run: |
@@ -36,5 +35,8 @@ jobs:
           go build
 
       - name: Test
+        env:
+          PLEX_SERVER_URL: ${{ vars.PLEX_SERVER_URL }}
+          TRAKT_API_URL: ${{ vars.TRAKT_API_URL }}
         run: |
           go test -v ./...
