@@ -1,7 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
+	"flag"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -121,10 +126,79 @@ func TestConfigValidate(t *testing.T) {
 	}
 }
 
+func mapEnv(env map[string]string) func(string) string {
+	return func(k string) string { return env[k] }
+}
+
+func TestParseConfig(t *testing.T) {
+	env := map[string]string{
+		"TRAKT_CLIENT_ID":    "env-id",
+		"TRAKT_ACCESS_TOKEN": "env-token",
+		"PLEX_SERVER_NAME":   "env-server",
+		"PLEX_TOKEN":         "env-plex",
+		"DRY_RUN":            "true",
+	}
+
+	cfg, err := parseConfig(nil, mapEnv(env), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.traktClientID != "env-id" || cfg.plexServerName != "env-server" || cfg.traktURL != defaultTraktURL || !cfg.dryRun || cfg.verbose {
+		t.Errorf("env only: got %+v", cfg)
+	}
+
+	cfg, err = parseConfig([]string{"-trakt-client-id", "flag-id", "-plex-server-name=flag-server", "-dry-run=false", "-v"}, mapEnv(env), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.traktClientID != "flag-id" || cfg.plexServerName != "flag-server" || cfg.dryRun || !cfg.verbose {
+		t.Errorf("flags should override env: got %+v", cfg)
+	}
+	if cfg.traktAccessToken != "env-token" || cfg.plexToken != "env-plex" {
+		t.Errorf("env should fill unset flags: got %+v", cfg)
+	}
+
+	cfg, err = parseConfig([]string{"-n=false"}, mapEnv(env), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.dryRun {
+		t.Error("shorthand -n=false should override DRY_RUN")
+	}
+
+	if _, err := parseConfig(nil, mapEnv(map[string]string{"DRY_RUN": "maybe"}), io.Discard); err == nil || !strings.Contains(err.Error(), "DRY_RUN") {
+		t.Errorf("invalid DRY_RUN: got %v", err)
+	}
+	if _, err := parseConfig([]string{"extra"}, mapEnv(env), io.Discard); err == nil {
+		t.Error("expected error for positional argument")
+	}
+	if _, err := parseConfig(nil, mapEnv(nil), io.Discard); err == nil {
+		t.Error("expected validation error with no config")
+	}
+	cfg, err = parseConfig([]string{"-V"}, mapEnv(nil), io.Discard)
+	if err != nil || !cfg.showVersion {
+		t.Errorf("-V without config: got %+v, %v", cfg, err)
+	}
+}
+
+func TestParseConfigHelpHidesEnv(t *testing.T) {
+	var out bytes.Buffer
+	_, err := parseConfig([]string{"-h"}, mapEnv(map[string]string{"PLEX_TOKEN": "secret-value", "TRAKT_ACCESS_TOKEN": "secret-value"}), &out)
+	if !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("got %v, want flag.ErrHelp", err)
+	}
+	if strings.Contains(out.String(), "secret-value") {
+		t.Errorf("help output leaks env value:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "env PLEX_TOKEN") {
+		t.Errorf("help output missing env names:\n%s", out.String())
+	}
+}
+
 func testTrakt(t *testing.T) trakt {
 	t.Helper()
 	tr := trakt{
-		baseURL:     envString("TRAKT_API_URL", defaultTraktURL),
+		baseURL:     cmp.Or(os.Getenv("TRAKT_API_URL"), defaultTraktURL),
 		clientID:    os.Getenv("TRAKT_CLIENT_ID"),
 		accessToken: os.Getenv("TRAKT_ACCESS_TOKEN"),
 	}

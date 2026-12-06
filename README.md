@@ -19,16 +19,16 @@ Each run marks Plex movies and episodes watched or unwatched to match Trakt, so 
 
 | Environment variable | Flag | Description |
 | --- | --- | --- |
-| `TRAKT_CLIENT_ID` | | Trakt OAuth client ID. |
-| `TRAKT_ACCESS_TOKEN` | | Trakt API access token. Trakt access tokens expire, so keep it refreshed. |
+| `TRAKT_CLIENT_ID` | `-trakt-client-id` | Trakt OAuth client ID. |
+| `TRAKT_ACCESS_TOKEN` | `-trakt-access-token` | Trakt API access token. Trakt access tokens expire, so keep it refreshed. |
 | `TRAKT_API_URL` | `-trakt-api-url` | Trakt API base URL. Defaults to `https://api.trakt.tv`. |
 | `PLEX_SERVER_NAME` | `-plex-server-name` | Plex server name, looked up on plex.tv. |
-| `PLEX_TOKEN` | | Plex account token. |
-| `PLEX_USERNAME` | | Plex email or username, used with `PLEX_PASSWORD` instead of `PLEX_TOKEN`. |
-| `PLEX_PASSWORD` | | Plex password. |
+| `PLEX_TOKEN` | `-plex-token` | Plex account token. |
+| `PLEX_USERNAME` | `-plex-username` | Plex email or username, used with `PLEX_PASSWORD` instead of `PLEX_TOKEN`. |
+| `PLEX_PASSWORD` | `-plex-password` | Plex password. |
 | `PLEX_SERVER_URL` | `-plex-server-url` | Plex server base URL, skipping the plex.tv lookup. |
 | `DRY_RUN` | `-dry-run`, `-n` | Show what would change without changing anything. |
-| | `-v` | Enable verbose logging. |
+| `VERBOSE` | `-verbose`, `-v` | Enable verbose logging. |
 | | `-version`, `-V` | Print the version. |
 
 ## Custom API endpoints

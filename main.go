@@ -603,21 +603,22 @@ type config struct {
 	plexUsername     string
 	plexPassword     string
 	dryRun           bool
+	verbose          bool
 	showVersion      bool
 }
 
 func (c config) validate() error {
 	if strings.TrimRight(c.traktURL, "/") == defaultTraktURL {
 		if c.traktClientID == "" || c.traktAccessToken == "" {
-			return errors.New("TRAKT_CLIENT_ID and TRAKT_ACCESS_TOKEN are required unless TRAKT_API_URL points at an authenticating proxy")
+			return errors.New("TRAKT_CLIENT_ID and TRAKT_ACCESS_TOKEN (-trakt-client-id, -trakt-access-token) are required unless TRAKT_API_URL (-trakt-api-url) points at an authenticating proxy")
 		}
 	}
 	if c.plexServerURL == "" {
 		if c.plexServerName == "" {
-			return errors.New("PLEX_SERVER_URL or PLEX_SERVER_NAME is required")
+			return errors.New("PLEX_SERVER_URL (-plex-server-url) or PLEX_SERVER_NAME (-plex-server-name) is required")
 		}
 		if c.plexToken == "" && (c.plexUsername == "" || c.plexPassword == "") {
-			return errors.New("PLEX_TOKEN or PLEX_USERNAME and PLEX_PASSWORD are required to look up PLEX_SERVER_NAME")
+			return errors.New("PLEX_TOKEN (-plex-token), or PLEX_USERNAME and PLEX_PASSWORD (-plex-username, -plex-password), are required to look up PLEX_SERVER_NAME")
 		}
 	}
 	return nil
@@ -637,68 +638,104 @@ func (c config) plexServer(ctx context.Context) (plexServer, error) {
 	return findPlexServer(ctx, c.plexServerName, token)
 }
 
-func envBool(name string) (bool, error) {
-	v := os.Getenv(name)
-	if v == "" {
-		return false, nil
-	}
-	b, err := strconv.ParseBool(v)
-	if err != nil {
-		return false, fmt.Errorf("invalid %s: %q", name, v)
-	}
-	return b, nil
+// envFlags is a flag.FlagSet where every flag can also be set by an
+// environment variable. Flags take precedence over the environment, and env
+// values are applied after parsing so -h never prints them as defaults.
+type envFlags struct {
+	*flag.FlagSet
+	env []envFlag
 }
 
-func envString(name, fallback string) string {
-	if v := os.Getenv(name); v != "" {
-		return v
-	}
-	return fallback
+type envFlag struct {
+	names []string
+	env   string
 }
 
-func parseConfig(level *slog.LevelVar) (config, error) {
-	dryRun, err := envBool("DRY_RUN")
-	if err != nil {
+func newEnvFlags(output io.Writer) *envFlags {
+	fs := flag.NewFlagSet("trakt-plex-sync", flag.ContinueOnError)
+	fs.SetOutput(output)
+	return &envFlags{FlagSet: fs}
+}
+
+func (f *envFlags) string(p *string, name, env, value, usage string) {
+	f.StringVar(p, name, value, fmt.Sprintf("%s (env %s)", usage, env))
+	f.env = append(f.env, envFlag{names: []string{name}, env: env})
+}
+
+func (f *envFlags) bool(p *bool, name, short, env, usage string) {
+	names := []string{name}
+	if env != "" {
+		usage = fmt.Sprintf("%s (env %s)", usage, env)
+	}
+	f.BoolVar(p, name, false, usage)
+	if short != "" {
+		f.BoolVar(p, short, false, "shorthand for -"+name)
+		names = append(names, short)
+	}
+	if env != "" {
+		f.env = append(f.env, envFlag{names: names, env: env})
+	}
+}
+
+func (f *envFlags) parse(args []string, getenv func(string) string) error {
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	set := make(map[string]bool)
+	f.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
+	for _, e := range f.env {
+		v := getenv(e.env)
+		if v == "" || slices.ContainsFunc(e.names, func(n string) bool { return set[n] }) {
+			continue
+		}
+		if err := f.Set(e.names[0], v); err != nil {
+			return fmt.Errorf("invalid %s %q: %w", e.env, v, err)
+		}
+	}
+	if f.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(f.Args(), " "))
+	}
+	return nil
+}
+
+func parseConfig(args []string, getenv func(string) string, output io.Writer) (config, error) {
+	var cfg config
+	f := newEnvFlags(output)
+	f.string(&cfg.traktURL, "trakt-api-url", "TRAKT_API_URL", defaultTraktURL, "Trakt API base URL")
+	f.string(&cfg.traktClientID, "trakt-client-id", "TRAKT_CLIENT_ID", "", "Trakt OAuth client ID")
+	f.string(&cfg.traktAccessToken, "trakt-access-token", "TRAKT_ACCESS_TOKEN", "", "Trakt API access token")
+	f.string(&cfg.plexServerURL, "plex-server-url", "PLEX_SERVER_URL", "", "Plex Media Server base URL")
+	f.string(&cfg.plexServerName, "plex-server-name", "PLEX_SERVER_NAME", "", "Plex Media Server name to look up on plex.tv")
+	f.string(&cfg.plexToken, "plex-token", "PLEX_TOKEN", "", "Plex account token")
+	f.string(&cfg.plexUsername, "plex-username", "PLEX_USERNAME", "", "Plex email or username")
+	f.string(&cfg.plexPassword, "plex-password", "PLEX_PASSWORD", "", "Plex password")
+	f.bool(&cfg.dryRun, "dry-run", "n", "DRY_RUN", "show what would be done without making changes")
+	f.bool(&cfg.verbose, "verbose", "v", "VERBOSE", "enable verbose logging")
+	f.bool(&cfg.showVersion, "version", "V", "", "print version information")
+	if err := f.parse(args, getenv); err != nil {
 		return config{}, err
 	}
-	cfg := config{
-		traktClientID:    os.Getenv("TRAKT_CLIENT_ID"),
-		traktAccessToken: os.Getenv("TRAKT_ACCESS_TOKEN"),
-		plexToken:        os.Getenv("PLEX_TOKEN"),
-		plexUsername:     os.Getenv("PLEX_USERNAME"),
-		plexPassword:     os.Getenv("PLEX_PASSWORD"),
-	}
-	flag.StringVar(&cfg.traktURL, "trakt-api-url", envString("TRAKT_API_URL", defaultTraktURL), "Trakt API base URL (env TRAKT_API_URL)")
-	flag.StringVar(&cfg.plexServerURL, "plex-server-url", os.Getenv("PLEX_SERVER_URL"), "Plex Media Server base URL (env PLEX_SERVER_URL)")
-	flag.StringVar(&cfg.plexServerName, "plex-server-name", os.Getenv("PLEX_SERVER_NAME"), "Plex Media Server name to look up on plex.tv (env PLEX_SERVER_NAME)")
-	flag.BoolVar(&cfg.dryRun, "dry-run", dryRun, "show what would be done without making changes (env DRY_RUN)")
-	flag.BoolVar(&cfg.dryRun, "n", dryRun, "shorthand for -dry-run")
-	verbose := flag.Bool("v", false, "enable verbose logging")
-	flag.BoolVar(&cfg.showVersion, "version", false, "print version information")
-	flag.BoolVar(&cfg.showVersion, "V", false, "shorthand for -version")
-	flag.Parse()
-
 	if cfg.showVersion {
 		return cfg, nil
-	}
-	if *verbose {
-		level.Set(slog.LevelDebug)
-	}
-	if flag.NArg() > 0 {
-		return config{}, fmt.Errorf("unexpected arguments: %s", strings.Join(flag.Args(), " "))
 	}
 	return cfg, cfg.validate()
 }
 
 func run(ctx context.Context, level *slog.LevelVar) error {
 	start := time.Now()
-	cfg, err := parseConfig(level)
+	cfg, err := parseConfig(os.Args[1:], os.Getenv, os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	if cfg.showVersion {
 		fmt.Println(Version)
 		return nil
+	}
+	if cfg.verbose {
+		level.Set(slog.LevelDebug)
 	}
 
 	slog.Info("starting sync",
